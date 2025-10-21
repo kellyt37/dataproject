@@ -1,0 +1,285 @@
+---
+title: "DATA100 Final Project"
+output:
+  pdf_document:
+    latex_engine: xelatex
+date: "2025-04-04"
+---
+```{r setup, include=FALSE} 
+knitr::opts_chunk$set(warning = FALSE) 
+```
+```{r, echo=FALSE}
+library(tidyverse)
+library(readr)
+library(ggplot2)
+library(modelr)
+library(tidymodels)
+library(broom)
+library(dplyr)
+```
+
+```{r}
+walmart <- read_csv("https://raw.githubusercontent.com/m4n4tt/walmart_purchases/refs/heads/main/Walmart_customer_purchases.csv")
+view(walmart)
+```
+
+# Introduction
+We want to understand the patterns in consumer consumption and how it varies across different factors 
+
+# Goals/Research Question
+Our goal of this analysis is to see the changes in consumer demand for a certain amount of products depending on the demographic (ex. Age, gender, city). Analyzing different consumer patterns across different categories such as the average spending in each city in the dataset.
+
+# Basic Data Cleaning
+```{r}
+# We only want to keep the variables that we will be relevant in this analysis 
+
+# New variable to keep what is needed from our data set with select()   
+(walmart_basic_cleaning <- walmart |>
+  select(Age, Gender, Category, Product_Name, Purchase_Amount, City)
+)
+# This code dives deeper into our tidier dataset to explore the average spending by city. 
+# It groups the data by the City column, calculates the average Purchase_Amount for each city, 
+# and then arranges the cities in descending order of average spending.
+(spending_average_city <- walmart_basic_cleaning |> 
+    group_by(City) |> 
+    summarise(avg_spending = mean(Purchase_Amount)) |> 
+    arrange(desc(avg_spending)) 
+)
+# Computes average spending by city for each gender: selects key columns, extracts unique genders, 
+# initializes an output list, then for each gender filters data, groups by city, calculates mean 
+# spending, pivots the summary so each city becomes a column, and stores the result.
+(average_spending_gender <- function(df) { 
+  clean_data <- df |> 
+    select(Age, Gender, Category, Product_Name, Purchase_Amount, City)
+  gender_unique <- unique(clean_data$Gender) 
+  gender_list <- list() 
+  
+  for (i in gender_unique) { # Use a for loop through each unique gender
+    gender_data <- clean_data |>
+      filter(Gender == i) 
+    summary_gender <- gender_data |> 
+      group_by(City) |> 
+      summarise(avg_spending = mean(Purchase_Amount), .groups = "drop") 
+    pivot_data <- summary_gender |>
+      pivot_wider(names_from = City, values_from = avg_spending)  
+    gender_list[[i]] <- pivot_data # Store the pivoted data in the list
+  }
+  return(gender_list)
+}
+)
+result_gender <- average_spending_gender(walmart_basic_cleaning) 
+```
+
+# Exploratory plot/table 1
+This plot explores the relationship between cities and spending patterns by showing not only the average spending in each city but also how individual spending amounts are distributed across different ranges. By using a histogram with an adjusted binwidth, we're able to see which spending values are most common in each city, revealing the concentration or density of spending data. This allowed us to compare overall average spending between cities while also uncovering trends such as whether spending in a particular city is more uniform or if there are significant variations and outliers. Ultimately, the graph is designed to provide a deeper insight into how consumer spending behaviors differ regionally, highlighting both the central spending tendencies and the underlying distribution of spending values.
+
+```{r, fig.width=5.5, fig.height=3, echo=FALSE}
+
+ggplot(spending_average_city, aes(x = avg_spending)) +
+  geom_histogram(aes(y = ..density..), binwidth = 5, fill = "steelblue", color = "black", alpha = 0.6) +
+  geom_density(color = "red", size = 1) +
+  labs(
+    title = "Distribution of Average Spending by City",
+    x = "Average Spending",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+This graph displays the distribution of the average purchase amounts across various cities. Since the dataset includes a large number of cities, we adjusted the histogram by using a smaller bin width (5 units) to capture more detail in the distribution. The histogram bars show the density of cities within each spending range, while the overlaid red density curve provides a smooth approximation of the overall trend. This combined approach helps in identifying common spending levels and understanding the spread of average purchase amounts across the cities.
+
+Overall, the histogram shows a wide spread of average spending values, from near 0 to around 500, indicating that some cities have significantly higher or lower spending than others. While many observations cluster around a peak (roughly 250–300), the overall range is quite broad, suggesting that spending does vary drastically across different cities.
+
+# Exploratory plot/table 2
+In this scatter plot, we want to analyze the relationship between female 
+consumers and how often they purchase among their demographic. 
+
+```{r, echo=FALSE}
+consumer_labels <- labs(
+  x = "Female",
+  y = "Product Category",
+  title = "Product Category Demand Among Female Customers",
+  subtitle = "Point size represents purchase frequency",
+  caption = "Data from Walmart Customer Purchases"
+)
+
+# Create the plot to analyze the consumer trends with females specifically 
+consumer_plot <- walmart |> 
+  filter(Gender == "Female") |>  # Filter female customers
+  count(Category) |>            # Count purchases per category
+  ggplot(aes(x = "Female", y = Category, size = n, color = Category)) +
+  geom_point(alpha = 0.8) +     # Use points with transparency
+  scale_size_continuous(
+    name = "Number of Purchases",
+    range = c(3, 10)            # Adjust point size range
+  ) +
+  scale_color_brewer(palette = "Set1") +
+  consumer_labels +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_blank(),  # Remove x-axis text
+    legend.position = "right",
+    plot.title = element_text(face = "bold")
+  ) +
+  guides(color = "none")  # Remove redundant color legend
+
+consumer_plot
+```
+
+The graph above displays the variety in the number of times the categories (home, electronics, clothing, and beauty) have been purchased by Walmart consumers. We can see that products from the home category are the largest, meaning it is purchased the most.
+
+# Model Plot 1 (target versus relevant features)
+
+In this plot, we want to see the relationship between the demand of Walmart's customers based on age and gender. The higher the demand value, the more the purchases for that group. We calculate demand by using mutate() to add a column onto our dataset to plot.
+
+```{r, fig.width=6, fig.height=3.5, echo=FALSE}
+walmart_demand <- walmart_basic_cleaning |>
+  group_by(Age, Gender) |>
+  mutate(Demand = n()) |>   
+  ungroup() |>
+  distinct(Age, Gender, Demand) 
+
+model_plot_1 <- walmart_demand |>
+  ggplot(mapping = aes(x = Age, y = Demand, color = Gender)) +
+  geom_point(alpha = 0.6, size = 3) + 
+  geom_smooth(method = "loess", se = FALSE) +
+  labs(
+    title = "Walmart Demand of Customers by Age and Gender",
+    subtitle = "Scatterplot with a regression line",
+    caption = "Data from Walmart Customer Purchases Dataframe",
+    x = "Age",
+    y = "Number of Purchases (Demand)") +
+  facet_wrap(~Gender) +
+  theme_minimal()
+model_plot_1
+```
+
+Overall, from the observation of the graphs the total demand between all age groups and genders lies between 350 - 450. This can indicate that each demographic has comparable demand levels. Between the genders of men and others the regression line declines after the age of 50 which can suggest as age increases, demand decreases. Whereas for females, after the age of 50, the number of purchases increase. For females, the demand seems to stay consistent with a slight peak from mid 30s to early 40s. Overall, the demand for each age group and gender in the earlier ages have a moderately uniform distribution until the age increases there is a change in each group for demand. 
+
+# Model Plot 2 (target versus relevant features)
+
+In this analysis, we focused on the youngest customers (age 18) to uncover unique purchasing behaviors. Our goal was to explore how purchase amounts vary by product category and whether gender influences spending. By isolating this group, we reveal trends that might be masked in the overall data. Boxplots summarize purchase distributions while jittered points highlight individual variability, and gender-based coloring allows for clear comparisons.
+
+```{r, echo=FALSE}
+walmart_basic_cleaning |>
+  filter(Age == min(Age)) |>
+  as.data.frame() |> 
+  ggplot(aes(x = Category, y = Purchase_Amount, fill = Gender)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7) +
+  geom_jitter(width = 0.2, alpha = 0.6, color = "black") +
+  labs(
+    title = "Purchase Amount by Category among Youngest Customers",
+    subtitle = "Boxplot with jittered points, colored by Gender",
+    x = "Product Category",
+    y = "Purchase Amount"
+  ) +
+  theme_minimal()
+```
+
+The boxplots for the youngest customers (age 18) show moderate spending variation across categories—Beauty, Clothing, Electronics, and Home. While spending ranges largely overlap, females display slightly higher medians in Beauty and Clothing, suggesting a potential preference, whereas medians for Electronics and Home are similar across genders. The jittered points further highlight the wide variability in individual spending, reflecting diverse purchase behaviors among 18-year-olds.
+
+# Exploratory linear model 1
+Throughout the following code, the model is set to predict the purchases amount based on the logarithm of age. The model is then fitted to the training data. After fitting, a summary of the linear model is extracted to examine the coefficients and performance. Finally, predictions are made on the test set, and these predicted values are added to the test data for evaluation. 
+```{r}
+walmart_validation_split <- initial_validation_split(walmart, prop = c(train = 0.6, validation = 0.2))
+walmart_validation_split
+
+walmart_train <- training(walmart_validation_split)
+walmart_test <- testing(walmart_validation_split)
+
+lm_wflow <- workflow() |> 
+  add_model(
+    linear_reg() |> 
+      set_engine("lm")
+  )
+
+(walmart_complex_wflow <- lm_wflow |> 
+  add_formula(Purchase_Amount ~ log(Age))
+)
+
+(walmart_complex_fit <- walmart_complex_wflow |> 
+  fit(walmart_train)
+)
+
+walmart_complex_summary <- walmart_complex_fit |> 
+  extract_fit_engine() |> summary()
+
+(test_results <- walmart_test |> 
+  bind_cols(pred_complex = predict(walmart_complex_fit, new_data = walmart_test)$.pred))
+metrics <- metric_set(rmse, rsq) 
+metrics(test_results, truth = Purchase_Amount, estimate = pred_complex)
+```
+The main reason for our choice of using age is that it is one of the main factors that influence spending and consumer purchases in our dataset. For example, individuals over the age of 20 are more likely to be spending more than people under the age of 20. In addition, from the models and predictors used we are able to analyze the inconsistencies and improve the business using the data given just by looking at the age group and demographic. Since the coefficient of log(Age) is −0.8645, it suggests that older individuals are predicted to spend slightly less on purchases, at a decreasing rate.
+
+# Exploratory linear model 2
+```{r}
+walmart_train <- walmart_train |>
+  mutate(Gender = as.factor(Gender),
+         Category = as.factor(Category))
+
+walmart_wflow2 <- lm_wflow |>
+  add_formula(Purchase_Amount ~ log(Age) + (Gender * Category))
+
+walmart_training_fit <- walmart_wflow2 |>
+  fit(walmart_train)
+
+walmart_training_summary <- walmart_training_fit |>
+  extract_fit_engine() |> summary()
+walmart_training_summary
+
+test_results2 <- walmart_test |>
+  bind_cols(
+    pred_complex2 = predict(walmart_training_fit, new_data = walmart_test)$.pred
+  )
+metrics2 <- metric_set(rmse, rsq)
+metrics_results2 <- metrics2(test_results2, truth = Purchase_Amount, estimate = pred_complex2)
+print(metrics_results2)
+```
+In the code, we use a linear regression model to observe the relationship between the purchase amounts and the age of the customers using a log-transformation. In addition, the effects of the interaction of product categories and the different genders. This code helps to understand the interaction of these factors and product category on the spending at Walmart. Moreover, the RSME gives us a negative R-squared which suggests that the model's explanatory power is very weak. Overall, the output of this linear model code indicates that the factors such as gender and category and the interaction between the two have a significant influence on the purchase amount in this data set. 
+
+# Final linear model
+```{r}
+walmart_train_valid <- bind_rows(
+  training(walmart_validation_split),
+  validation(walmart_validation_split) # Combine training and validation sets
+)
+
+walmart_train_valid <- walmart_train_valid |>
+  mutate(Gender = as.factor(Gender),
+         Category = as.factor(Category)) 
+
+final_wflow <- lm_wflow |>
+  add_formula(Purchase_Amount ~ log(Age) + (Gender * Category)) 
+# Define the final workflow with log-transformed Age and factor interaction
+
+final_fit <- final_wflow |> fit(walmart_train_valid) 
+
+final_tidy <- tidy(final_fit) 
+print(final_tidy) 
+
+final_augmented <- augment(final_fit, new_data = walmart_train_valid) 
+head(final_augmented)
+
+test_results_final <- walmart_test |>
+  bind_cols(pred_final = predict(final_fit, new_data = walmart_test)$.pred) 
+
+rmse_value <- rmse(test_results_final, truth = Purchase_Amount, estimate = pred_final)
+print(rmse_value) # Compute the RMSE on the test set
+```
+The final model, trained on the combined training and validation sets and evaluated on the test set, reveals that log-transformed Age, Gender, and Category—along with their interaction—are significant predictors of Purchase_Amount. The coefficients indicate that the impact of gender on spending differs across product categories, suggesting that, for instance, gender may influence spending in certain categories more than in others. The test set RMSE demonstrates that the model achieves reasonable predictive accuracy, while the tidy() and augment() outputs help confirm the statistical significance and overall fit of the model. Overall, this analysis highlights that consumer spending behavior is complex and is best understood by considering the interplay of age, gender, and product type.
+
+# Conclusions
+In conclusion, our analysis showed that not all variables in the dataset revealed strong or interesting trends. Gender differences were minimal, with purchase behavior staying consistent, which made it challenging to find noticeable patterns. However, factors like category and city showed clearer variations, such as Home products being the most purchased and spending differing widely across cities. Age proved to be a valuable predictor, with the regression model showing a log(Age) coefficient of -0.8645, indicating that spending slightly decreases as age increases. Overall, while some demographic variables were less impactful, category and location-based factors offered more noticeable insights within our data set.
+
+# Limitations
+Ultimately, the code provides a foundation to understanding the spending patterns of customers at Walmart however the data set appears to be constrained creating limitations. The dataset being narrow scoped, only focusing on a few topics could have potentially caused quality issues since there is a lack of depth because of the vagueness in the variables chosen. The limited amount of information could restrict the comprehensiveness of the analysis. In addition, in the linear modeling section even though it is interpretable with the simplification of the model, a more sophisticated technique could give us more data about each interaction, consequently, valuable information could be lost. Acknowledging, these limitations are necessary to accurately understand the findings to improve any future work and models that can create effective models that can enhance decision-making.
+
+## References
+Kuhn, M., & Silge, J. (n.d.). Tidy modeling with R. https://www.tmwr.org
+
+LogicCraftByHimanshi. Walmart customer purchase behavior dataset. Kaggle. (2025, February 11).
+https://www.kaggle.com/datasets/logiccraftbyhimanshi/walmart-customer-purchase-behavior-dataset?resource=download 
+
+OpenAI. (2023). ChatGPT (April 4 version) [Large language model]. https://chat.openai.com/chat
+
+Wickham, H., Çetinkaya-Rundel, M., & Grolemund, G. (n.d.). R for data science (2nd ed.). https://r4ds.hadley.nz 
